@@ -183,6 +183,17 @@ class FileReaderImpl : public FileReader {
     return Status::OK();
   }
 
+  Status BoundsCheckField(int field_index) {
+    if (ARROW_PREDICT_FALSE(
+            field_index < 0 ||
+            static_cast<size_t>(field_index) >= manifest_.schema_fields.size())) {
+      return Status::Invalid("Column index out of bounds (got ", field_index,
+                             ", should be between 0 and ",
+                             static_cast<int>(manifest_.schema_fields.size()) - 1, ")");
+    }
+    return Status::OK();
+  }
+
   Status BoundsCheckRowGroup(int row_group) {
     // row group indices check
     if (row_group < 0 || row_group >= num_row_groups()) {
@@ -217,13 +228,7 @@ class FileReaderImpl : public FileReader {
                         std::unique_ptr<ColumnReaderImpl>* out) {
     // Should be covered by GetRecordBatchReader checks but
     // manifest_.schema_fields is a separate variable so be extra careful.
-    if (ARROW_PREDICT_FALSE(i < 0 ||
-                            static_cast<size_t>(i) >= manifest_.schema_fields.size())) {
-      return Status::Invalid("Column index out of bounds (got ", i,
-                             ", should be "
-                             "between 0 and ",
-                             manifest_.schema_fields.size(), ")");
-    }
+    RETURN_NOT_OK(BoundsCheckField(i));
     auto ctx = std::make_shared<ReaderContext>();
     ctx->reader = reader_.get();
     ctx->pool = pool_;
@@ -1386,7 +1391,7 @@ FileReaderImpl::GetRecordBatchGenerator(std::shared_ptr<FileReader> reader,
 
 Status FileReaderImpl::GetColumn(int i, FileColumnIteratorFactory iterator_factory,
                                  std::unique_ptr<ColumnReader>* out) {
-  RETURN_NOT_OK(BoundsCheckColumn(i));
+  RETURN_NOT_OK(BoundsCheckField(i));
   auto ctx = std::make_shared<ReaderContext>();
   ctx->reader = reader_.get();
   ctx->pool = pool_;

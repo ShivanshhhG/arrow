@@ -6658,5 +6658,43 @@ TEST(TestArrowReadWrite, AllNulls) {
   ASSERT_TRUE(expected_table->Equals(*read_table));
 }
 
+TEST(TestArrowReadWrite, ReadColumnNestedFieldBoundsCheck) {
+  auto struct_type = ::arrow::struct_(
+      {::arrow::field("x", ::arrow::int32()), ::arrow::field("y", ::arrow::utf8())});
+  auto schema = ::arrow::schema({
+      ::arrow::field("a", ::arrow::int32()),
+      ::arrow::field("s", struct_type),
+      ::arrow::field("b", ::arrow::utf8()),
+  });
+
+  auto a_arr = ::arrow::ArrayFromJSON(::arrow::int32(), "[1, 2]");
+  auto s_arr = ::arrow::ArrayFromJSON(struct_type, R"([{"x": 1, "y": "p"}, {"x": 2, "y": "q"}])");
+  auto b_arr = ::arrow::ArrayFromJSON(::arrow::utf8(), R"(["u", "v"])");
+  auto table = ::arrow::Table::Make(schema, {a_arr, s_arr, b_arr});
+
+  auto sink = CreateOutputStream();
+  ASSERT_OK_AND_ASSIGN(auto writer, parquet::arrow::FileWriter::Open(
+                                        *schema, ::arrow::default_memory_pool(), sink,
+                                        parquet::default_writer_properties(),
+                                        parquet::default_arrow_writer_properties()));
+  ASSERT_OK(writer->WriteTable(*table, 2));
+  ASSERT_OK(writer->Close());
+  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+
+  ASSERT_OK_AND_ASSIGN(auto reader,
+                       parquet::arrow::OpenFile(std::make_shared<BufferReader>(buffer),
+                                                ::arrow::default_memory_pool()));
+  // 3 top-level fields, 4 leaf columns
+  EXPECT_EQ(reader->num_columns(), 4);
+
+  std::shared_ptr<::arrow::ChunkedArray> col;
+  ASSERT_OK(reader->ReadColumn(0, &col));
+  ASSERT_OK(reader->ReadColumn(1, &col));
+  ASSERT_OK(reader->ReadColumn(2, &col));
+
+  ASSERT_RAISES(Invalid, reader->ReadColumn(-1, &col));
+  ASSERT_RAISES(Invalid, reader->ReadColumn(3, &col));
+}
+
 }  // namespace arrow
 }  // namespace parquet
